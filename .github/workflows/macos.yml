@@ -111,7 +111,9 @@ jobs:
           COMMIT: ${{ steps.source.outputs.commit }}
         run: |
           cat > notes.md <<NOTES
-          Zed $TAG with the my-panels branch at $COMMIT, for Macs with Apple Silicon.
+          Unofficial build of Zed $TAG with the changes of the my-panels branch at $COMMIT,
+          for Macs with Apple Silicon. Not affiliated with or endorsed by Zed Industries;
+          report problems in this repository. Source: the my-panels branch (GPL-3.0-or-later).
 
           Install: open \`Zed-aarch64.dmg\` and drag Zed to Applications. The app isn't notarized:
           on the first launch right-click it and choose Open, or run
