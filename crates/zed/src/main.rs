@@ -760,6 +760,7 @@ fn main() {
         project_panel::init(cx);
         outline_panel::init(cx);
         db_panel::init(cx);
+        build_update::init(cx);
         package_install::init(cx);
         tasks_ui::init(cx);
         snippets_ui::init(cx);

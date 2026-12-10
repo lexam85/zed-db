@@ -306,7 +306,16 @@ pub fn init(client: Arc<Client>, cx: &mut App) {
     cx.set_global(GlobalAutoUpdate(Some(auto_updater)));
 }
 
+/// Takes over "Check for Updates" in builds that update from their own source.
+pub struct ManualCheckHandler(pub Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>);
+
+impl Global for ManualCheckHandler {}
+
 pub fn check(_: &Check, window: &mut Window, cx: &mut App) {
+    if let Some(handler) = cx.try_global::<ManualCheckHandler>().map(|h| h.0.clone()) {
+        handler(window, cx);
+        return;
+    }
     if let Some(message) = option_env!("ZED_UPDATE_EXPLANATION")
         .map(ToOwned::to_owned)
         .or_else(|| env::var("ZED_UPDATE_EXPLANATION").ok())

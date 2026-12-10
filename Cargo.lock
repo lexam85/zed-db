@@ -2566,6 +2566,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "build_update"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "auto_update",
+ "futures 0.3.34",
+ "gpui",
+ "http_client",
+ "log",
+ "serde",
+ "serde_json",
+ "smol",
+ "tempfile",
+ "util",
+ "workspace",
+]
+
+[[package]]
 name = "built"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -23180,6 +23198,7 @@ dependencies = [
  "auto_update",
  "auto_update_ui",
  "breadcrumbs",
+ "build_update",
  "call",
  "call_hierarchy",
  "channel",

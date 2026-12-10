@@ -163,6 +163,7 @@ members = [
     "crates/opencode",
     "crates/outline",
     "crates/outline_panel",
+    "crates/build_update",
     "crates/db_panel",
     "crates/package_install",
     "crates/path",
@@ -444,6 +445,7 @@ openai_subscribed = { path = "crates/openai_subscribed" }
 opencode = { path = "crates/opencode" }
 outline = { path = "crates/outline" }
 outline_panel = { path = "crates/outline_panel" }
+build_update = { path = "crates/build_update" }
 db_panel = { path = "crates/db_panel" }
 package_install = { path = "crates/package_install" }
 path = { path = "crates/path" }
