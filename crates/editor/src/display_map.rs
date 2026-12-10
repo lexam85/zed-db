@@ -183,6 +183,8 @@ pub enum HighlightKey {
     SelectedTextHighlight,
     SyntaxTreeView(usize),
     VimExchange,
+    // Kept last (out of order) so this fork's addition merges cleanly onto upstream releases.
+    DatabaseQueryCheck,
 }
 
 pub trait ToDisplayPoint {

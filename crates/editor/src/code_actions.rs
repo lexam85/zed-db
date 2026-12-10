@@ -376,6 +376,13 @@ impl Editor {
             .into_any_element()
     }
 
+    /// Adds a source of code actions next to the language servers' (once per provider id).
+    pub fn add_code_action_provider(&mut self, provider: Rc<dyn CodeActionProvider>) {
+        if !self.code_action_providers.iter().any(|p| p.id() == provider.id()) {
+            self.code_action_providers.push(provider);
+        }
+    }
+
     pub(super) fn refresh_code_actions_for_selection(
         &mut self,
         window: &mut Window,

@@ -163,6 +163,8 @@ members = [
     "crates/opencode",
     "crates/outline",
     "crates/outline_panel",
+    "crates/db_panel",
+    "crates/package_install",
     "crates/path",
     "crates/paths",
     "crates/picker",
@@ -442,6 +444,8 @@ openai_subscribed = { path = "crates/openai_subscribed" }
 opencode = { path = "crates/opencode" }
 outline = { path = "crates/outline" }
 outline_panel = { path = "crates/outline_panel" }
+db_panel = { path = "crates/db_panel" }
+package_install = { path = "crates/package_install" }
 path = { path = "crates/path" }
 paths = { path = "crates/paths" }
 perf = { path = "tooling/perf", default-features = false }

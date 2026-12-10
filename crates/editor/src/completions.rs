@@ -1046,11 +1046,15 @@ impl Editor {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 impl Editor {
+    /// The current provider, e.g. to wrap it with one that adds more completions.
     pub fn completion_provider(&self) -> Option<Rc<dyn CompletionProvider>> {
         self.completion_provider.clone()
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Editor {
 
     pub fn current_completions(&self) -> Option<Vec<project::Completion>> {
         let menu = self.context_menu.borrow();

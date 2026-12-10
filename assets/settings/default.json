@@ -9,9 +9,14 @@
   "theme": {
     "mode": "system",
     "light": "One Light",
-    "dark": "One Dark",
+    // This build: JetBrains New UI theme and icons, installed automatically (see auto_install_extensions).
+    "dark": "JetBrains New Dark",
   },
-  "icon_theme": "Zed (Default)",
+  "icon_theme": {
+    "mode": "system",
+    "light": "JetBrains New UI Icons (Light)",
+    "dark": "JetBrains New UI Icons (Dark)",
+  },
   // The name of a base set of key bindings to use.
   // This setting can take the following values:
   //
@@ -2419,6 +2424,9 @@
   // and change the value to `false`.
   "auto_install_extensions": {
     "html": true,
+    "intellij-newui-theme": true,
+    "jetbrains-new-ui-icons": true,
+    "material-icon-theme": true,
   },
   // Whether to suggest installing extensions based on the files you open.
   "suggest_extensions": true,

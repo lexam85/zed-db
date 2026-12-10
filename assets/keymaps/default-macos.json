@@ -1826,4 +1826,23 @@
       "escape": "tabular_data::ClearSelection",
     },
   },
+  {
+    "context": "Editor && (extension == sql || extension == mongodb)",
+    "bindings": {
+      "cmd-enter": "db_panel::RunQuery",
+    },
+  },
+  {
+    "context": "Editor && in_sql_string",
+    "bindings": {
+      "cmd-enter": "db_panel::RunQuery",
+    },
+  },
+  {
+    "context": "DbConnectionForm > Editor",
+    "bindings": {
+      "tab": "menu::SelectNext",
+      "shift-tab": "menu::SelectPrevious",
+    },
+  },
 ]
