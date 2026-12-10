@@ -204,6 +204,10 @@
   // editor. This only applies to a panel's focus-toggle action, not to its
   // regular visibility-toggle action.
   "close_panel_on_toggle": false,
+  // Whether opening a panel in a dock that already shows another panel shows
+  // both, stacked and resizable, instead of replacing it. Clicking the button
+  // of a shown panel then hides only that panel.
+  "stack_dock_panels": false,
   // Relative size of the drop target in the editor that will open dropped file as a split pane (0-0.5)
   // E.g. 0.25 == If you drop onto the top/bottom quarter of the pane a new vertical split will be used
   //              If you drop onto the left/right quarter of the pane a new horizontal split will be used
@@ -2091,6 +2095,10 @@
     // If the input has a timeout, a countdown is shown and hovering pauses it.
     // Its binding preview popover is disabled when "which_key.enabled" is true.
     "pending_keystrokes_indicator": true,
+    // Where to show the buttons that toggle dock panels. Possible values:
+    // 1. In the status bar: "status_bar" (default)
+    // 2. In vertical strips along the left and right window edges: "sides"
+    "panel_buttons": "status_bar",
   },
   // Settings specific to the terminal
   "terminal": {

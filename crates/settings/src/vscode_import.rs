@@ -845,6 +845,7 @@ impl VsCodeSettings {
             line_endings_button: None,
             active_encoding_button: None,
             pending_keystrokes_indicator: None,
+            panel_buttons: None,
         })
     }
 
@@ -1074,6 +1075,7 @@ impl VsCodeSettings {
             default_open_behavior: None,
             close_on_file_delete: None,
             close_panel_on_toggle: None,
+            stack_dock_panels: None,
             command_aliases: Default::default(),
             confirm_quit: self.read_enum("window.confirmBeforeClose", |s| match s {
                 "always" | "keyboardOnly" => Some(true),

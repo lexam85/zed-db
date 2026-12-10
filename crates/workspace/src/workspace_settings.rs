@@ -6,8 +6,8 @@ use gpui::{App, Subscription};
 use serde::Deserialize;
 pub use settings::{
     AutosaveSetting, BottomDockLayout, EncodingDisplayOptions, InactiveOpacity,
-    PaneSplitDirectionHorizontal, PaneSplitDirectionVertical, RegisterSetting,
-    RestoreOnStartupBehavior, Settings,
+    PaneSplitDirectionHorizontal, PaneSplitDirectionVertical, PanelButtonsPosition,
+    RegisterSetting, RestoreOnStartupBehavior, Settings,
 };
 use settings::{CommandAliasTarget, SettingsStore};
 
@@ -40,6 +40,7 @@ pub struct WorkspaceSettings {
     pub resize_all_panels_in_dock: Vec<DockPosition>,
     pub close_on_file_delete: bool,
     pub close_panel_on_toggle: bool,
+    pub stack_dock_panels: bool,
     pub window_title_format: String,
     pub window_title_separator: String,
     pub use_system_window_tabs: bool,
@@ -146,6 +147,7 @@ impl Settings for WorkspaceSettings {
                 .collect(),
             close_on_file_delete: workspace.close_on_file_delete.unwrap(),
             close_panel_on_toggle: workspace.close_panel_on_toggle.unwrap(),
+            stack_dock_panels: workspace.stack_dock_panels.unwrap(),
             window_title_format: workspace.window_title_format.clone().unwrap(),
             window_title_separator: workspace.window_title_separator.clone().unwrap(),
             use_system_window_tabs: workspace.use_system_window_tabs.unwrap(),
@@ -224,6 +226,7 @@ pub struct StatusBarSettings {
     pub line_endings_button: bool,
     pub active_encoding_button: EncodingDisplayOptions,
     pub pending_keystrokes_indicator: bool,
+    pub panel_buttons: PanelButtonsPosition,
 }
 
 impl Settings for StatusBarSettings {
@@ -237,6 +240,7 @@ impl Settings for StatusBarSettings {
             line_endings_button: status_bar.line_endings_button.unwrap(),
             active_encoding_button: status_bar.active_encoding_button.unwrap(),
             pending_keystrokes_indicator: status_bar.pending_keystrokes_indicator.unwrap(),
+            panel_buttons: status_bar.panel_buttons.unwrap(),
         }
     }
 }

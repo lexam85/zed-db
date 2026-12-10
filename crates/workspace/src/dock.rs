@@ -1,21 +1,21 @@
 use crate::focus_follows_mouse::FocusFollowsMouse as _;
 use crate::persistence::model::DockData;
 use crate::status_bar::HideStatusItem;
-use crate::{DraggedDock, Event, ModalLayer, Pane, WorkspaceSettings};
+use crate::{DraggedDock, Event, ModalLayer, Pane, StatusBarSettings, WorkspaceSettings};
 use crate::{Workspace, status_bar::StatusItemView};
 use anyhow::Context as _;
 use client::proto;
 use db::kvp::KeyValueStore;
 
 use gpui::{
-    Action, Anchor, AnyView, App, Axis, Context, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement,
-    Render, SharedString, StyleRefinement, Styled, Subscription, WeakEntity, Window, deferred, div,
-    px,
+    Action, Anchor, AnyElement, AnyView, App, Axis, Context, DragMoveEvent, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Global, IntoElement, KeyContext, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement, Render, SharedString, StyleRefinement, Styled,
+    Subscription, WeakEntity, Window, deferred, div, px,
 };
 use serde::{Deserialize, Serialize};
-use settings::{Settings, SettingsStore, TerminalDockPosition};
-use std::sync::Arc;
+use settings::{PanelButtonsPosition, Settings, SettingsStore, TerminalDockPosition};
+use std::{collections::HashMap, sync::Arc};
 use ui::{
     ContextMenu, CountBadge, Divider, DividerColor, IconButton, Tooltip, prelude::*,
     right_click_menu,
@@ -107,6 +107,15 @@ pub trait PanelHandle: Send + Sync {
     fn position(&self, window: &Window, cx: &App) -> DockPosition;
     fn position_is_valid(&self, position: DockPosition, cx: &App) -> bool;
     fn set_position(&self, position: DockPosition, window: &mut Window, cx: &mut App);
+    /// Moves the panel from `source` to `target` without waiting for its dock
+    /// setting to be persisted and reloaded.
+    fn move_to_dock(
+        &self,
+        source: &Entity<Dock>,
+        target: &Entity<Dock>,
+        window: &mut Window,
+        cx: &mut App,
+    );
     fn is_zoomed(&self, window: &Window, cx: &App) -> bool;
     fn set_zoomed(&self, zoomed: bool, window: &mut Window, cx: &mut App);
     fn set_active(&self, active: bool, window: &mut Window, cx: &mut App);
@@ -165,6 +174,16 @@ where
 
     fn position(&self, window: &Window, cx: &App) -> DockPosition {
         self.read(cx).position(window, cx)
+    }
+
+    fn move_to_dock(
+        &self,
+        source: &Entity<Dock>,
+        target: &Entity<Dock>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        move_panel_between_docks(self, source, target, window, cx);
     }
 
     fn position_is_valid(&self, position: DockPosition, cx: &App) -> bool {
@@ -278,6 +297,8 @@ pub struct Dock {
     workspace: WeakEntity<Workspace>,
     is_open: bool,
     active_panel_index: Option<usize>,
+    /// With `stack_dock_panels`, panels shown alongside the active panel.
+    stacked_panel_ids: Vec<EntityId>,
     focus_handle: FocusHandle,
     restoration: DockRestoreState,
     zoom_layer_open: bool,
@@ -380,10 +401,229 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    placement: PanelButtonsPosition,
     _settings_subscription: Subscription,
 }
 
 pub(crate) const PANEL_SIZE_STATE_KEY: &str = "dock_panel_size";
+const PANEL_ORDER_KEY: &str = "dock_panel_button_order";
+
+/// The order of panel buttons the user arranged by dragging, shared by all workspaces.
+/// Only the relative order of panels within one dock matters.
+#[derive(Default)]
+struct PanelOrder {
+    keys: Vec<String>,
+}
+
+impl Global for PanelOrder {}
+
+impl PanelOrder {
+    fn ensure_loaded(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            return;
+        }
+        let keys = KeyValueStore::global(cx)
+            .read_kvp(PANEL_ORDER_KEY)
+            .log_err()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(&json).log_err())
+            .unwrap_or_default();
+        cx.set_global(Self { keys });
+    }
+
+    fn rank(&self, panel_key: &str) -> usize {
+        self.keys
+            .iter()
+            .position(|key| key == panel_key)
+            .unwrap_or(usize::MAX)
+    }
+
+    fn set_dock_order(dock_keys: &[&'static str], cx: &mut App) {
+        Self::ensure_loaded(cx);
+        let order = cx.global_mut::<Self>();
+        order.keys.retain(|key| !dock_keys.contains(&key.as_str()));
+        order
+            .keys
+            .extend(dock_keys.iter().map(|key| key.to_string()));
+        let Some(json) = serde_json::to_string(&order.keys).log_err() else {
+            return;
+        };
+        let kvp = KeyValueStore::global(cx);
+        db::write_and_log(cx, move || async move {
+            kvp.write_kvp(PANEL_ORDER_KEY.to_string(), json).await
+        });
+    }
+}
+
+const PANEL_STACK_KEY: &str = "dock_panel_stack";
+const MIN_STACKED_PANEL_SIZE: Pixels = px(60.);
+const STACK_RESIZE_HANDLE_SIZE: Pixels = px(6.);
+
+/// Which panels are shown stacked alongside a dock's active panel, and the share of
+/// the dock each shown panel takes. Shared by all workspaces, keyed by panel.
+#[derive(Default, Serialize, Deserialize)]
+struct PanelStack {
+    stacked: Vec<String>,
+    flexes: HashMap<String, f32>,
+}
+
+impl Global for PanelStack {}
+
+impl PanelStack {
+    fn ensure_loaded(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            return;
+        }
+        let stack = KeyValueStore::global(cx)
+            .read_kvp(PANEL_STACK_KEY)
+            .log_err()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Self>(&json).log_err())
+            .unwrap_or_default();
+        cx.set_global(stack);
+    }
+
+    fn flex(&self, panel_key: &str) -> f32 {
+        self.flexes.get(panel_key).copied().unwrap_or(1.)
+    }
+
+    fn save(cx: &mut App) {
+        let Some(json) = serde_json::to_string(cx.global::<Self>()).log_err() else {
+            return;
+        };
+        let kvp = KeyValueStore::global(cx);
+        db::write_and_log(cx, move || async move {
+            kvp.write_kvp(PANEL_STACK_KEY.to_string(), json).await
+        });
+    }
+}
+
+#[derive(Clone)]
+struct DraggedStackHandle {
+    dock_id: EntityId,
+    index: usize,
+}
+
+impl Render for DraggedStackHandle {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+#[derive(Clone)]
+struct DraggedPanelButton {
+    panel: Arc<dyn PanelHandle>,
+    icon: ui::IconName,
+}
+
+impl Render for DraggedPanelButton {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .p_1()
+            .rounded_sm()
+            .bg(cx.theme().colors().element_selected)
+            .child(Icon::new(self.icon).size(IconSize::Small))
+    }
+}
+
+fn move_panel_between_docks<T: Panel>(
+    panel: &Entity<T>,
+    source: &Entity<Dock>,
+    target: &Entity<Dock>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if source == target {
+        return;
+    }
+    let panel_id = Entity::entity_id(panel);
+    let source_dock = source.read(cx);
+    let workspace = source_dock.workspace.clone();
+    let was_visible = source_dock.is_panel_shown(panel_id, cx);
+    let size_state = if source_dock.position.axis() == target.read(cx).position.axis() {
+        source_dock
+            .panel_entries
+            .iter()
+            .find(|entry| entry.panel.panel_id() == panel_id)
+            .map(|entry| entry.size_state)
+            .unwrap_or_default()
+    } else {
+        PanelSizeState::default()
+    };
+
+    if !source.update(cx, |dock, cx| dock.remove_panel(panel, window, cx)) {
+        // Panel was already moved from this dock
+        return;
+    }
+
+    let target_position = target.read(cx).position;
+    target.update(cx, |dock, cx| {
+        let index = dock.add_panel(panel.clone(), workspace.clone(), window, cx);
+        if let Some(added_panel) = dock.panel_for_id(panel_id).cloned() {
+            dock.set_panel_size_state(added_panel.as_ref(), size_state, cx);
+        }
+        if was_visible {
+            dock.set_open(true, window, cx);
+            dock.activate_panel(index, window, cx);
+        }
+    });
+
+    workspace
+        .update(cx, |workspace, cx| {
+            if panel.is_zoomed(window, cx) {
+                workspace.zoomed_position = Some(target_position);
+            }
+            workspace.serialize_workspace(window, cx);
+        })
+        .ok();
+}
+
+/// Moves the dragged panel into `target_dock`, placing its button before the
+/// button of `before_panel_key`, or last when it is `None`.
+fn drop_panel_button(
+    dragged: &DraggedPanelButton,
+    target_dock: &Entity<Dock>,
+    before_panel_key: Option<&'static str>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let dragged_key = dragged.panel.panel_key();
+    if before_panel_key == Some(dragged_key) {
+        return;
+    }
+    let target_position = target_dock.read(cx).position;
+    if !dragged.panel.position_is_valid(target_position, cx) {
+        return;
+    }
+
+    let mut dock_keys = target_dock.read(cx).panel_keys();
+    dock_keys.retain(|key| *key != dragged_key);
+    let insert_index = before_panel_key
+        .and_then(|before| dock_keys.iter().position(|key| *key == before))
+        .unwrap_or(dock_keys.len());
+    dock_keys.insert(insert_index, dragged_key);
+    PanelOrder::set_dock_order(&dock_keys, cx);
+
+    let source_position = dragged.panel.position(window, cx);
+    if source_position == target_position {
+        target_dock.update(cx, |dock, cx| {
+            dock.apply_panel_order(cx);
+            cx.notify();
+        });
+        return;
+    }
+
+    let Some(workspace) = target_dock.read(cx).workspace.upgrade() else {
+        return;
+    };
+    let source_dock = workspace.read(cx).dock_at_position(source_position).clone();
+    // Persist the new dock; the move itself happens now so it does not wait
+    // for the settings file to be written and reloaded.
+    dragged.panel.set_position(target_position, window, cx);
+    dragged
+        .panel
+        .move_to_dock(&source_dock, target_dock, window, cx);
+}
 
 fn panel_uses_flexible_width(
     position: DockPosition,
@@ -443,6 +683,7 @@ impl Dock {
                 workspace: workspace.downgrade(),
                 panel_entries: Default::default(),
                 active_panel_index: None,
+                stacked_panel_ids: Vec::new(),
                 is_open: false,
                 focus_handle: focus_handle.clone(),
                 _subscriptions: [focus_subscription, zoom_subscription],
@@ -578,6 +819,13 @@ impl Dock {
             if let Some(active_panel) = self.active_panel_entry() {
                 active_panel.panel.set_active(open, window, cx);
             }
+            if Self::stacking_enabled(cx) {
+                for entry in &self.panel_entries {
+                    if self.stacked_panel_ids.contains(&entry.panel.panel_id()) {
+                        entry.panel.set_active(open, window, cx);
+                    }
+                }
+            }
 
             cx.notify();
         }
@@ -649,48 +897,12 @@ impl Dock {
                         return;
                     };
 
-                    let panel_id = Entity::entity_id(&panel);
-                    let was_visible = this.is_open()
-                        && this
-                            .visible_panel()
-                            .is_some_and(|active_panel| active_panel.panel_id() == panel_id);
-                    let size_state = this
-                        .panel_entries
-                        .iter()
-                        .find(|entry| entry.panel.panel_id() == panel_id)
-                        .map(|entry| entry.size_state)
-                        .unwrap_or_default();
-
-                    let previous_axis = this.position.axis();
-                    let next_axis = new_position.axis();
-                    let size_state = if previous_axis == next_axis {
-                        size_state
-                    } else {
-                        PanelSizeState::default()
-                    };
-
-                    if !this.remove_panel(&panel, window, cx) {
-                        // Panel was already moved from this dock
-                        return;
-                    }
-
-                    new_dock.update(cx, |new_dock, cx| {
-                        let index =
-                            new_dock.add_panel(panel.clone(), workspace.clone(), window, cx);
-                        if let Some(added_panel) = new_dock.panel_for_id(panel_id).cloned() {
-                            new_dock.set_panel_size_state(added_panel.as_ref(), size_state, cx);
-                        }
-                        if was_visible {
-                            new_dock.set_open(true, window, cx);
-                            new_dock.activate_panel(index, window, cx);
-                        }
+                    let source = cx.entity();
+                    // Deferred because both docks are updated while this one is borrowed.
+                    let panel = panel.clone();
+                    window.defer(cx, move |window, cx| {
+                        move_panel_between_docks(&panel, &source, &new_dock, window, cx);
                     });
-
-                    workspace
-                        .update(cx, |workspace, cx| {
-                            workspace.serialize_workspace(window, cx);
-                        })
-                        .ok();
                 }
             }),
             {
@@ -760,9 +972,12 @@ impl Dock {
                         }
                     }
                     PanelEvent::Close => {
-                        if this
+                        let panel_id = Entity::entity_id(panel);
+                        if Self::stacking_enabled(cx) {
+                            this.hide_panel(panel_id, window, cx);
+                        } else if this
                             .visible_panel()
-                            .is_some_and(|p| p.panel_id() == Entity::entity_id(panel))
+                            .is_some_and(|p| p.panel_id() == panel_id)
                         {
                             this.set_open(false, window, cx);
                         }
@@ -803,6 +1018,23 @@ impl Dock {
                 _subscriptions: subscriptions,
             },
         );
+        self.apply_panel_order(cx);
+        let panel_id = Entity::entity_id(&panel);
+        PanelStack::ensure_loaded(cx);
+        if cx
+            .global::<PanelStack>()
+            .stacked
+            .iter()
+            .any(|key| key == T::panel_key())
+            && !self.stacked_panel_ids.contains(&panel_id)
+        {
+            self.stacked_panel_ids.push(panel_id);
+        }
+        let index = self
+            .panel_entries
+            .iter()
+            .position(|entry| entry.panel.panel_id() == panel_id)
+            .unwrap_or(index);
 
         self.replay_pending_serialized_state(window, cx);
 
@@ -813,6 +1045,38 @@ impl Dock {
 
         cx.notify();
         index
+    }
+
+    /// Sorts panels by the order the user arranged their buttons in, falling back to
+    /// activation priority for panels that were never rearranged.
+    fn apply_panel_order(&mut self, cx: &mut App) {
+        PanelOrder::ensure_loaded(cx);
+        let order = cx.global::<PanelOrder>();
+        if order.keys.is_empty() {
+            return;
+        }
+        let active_panel_id = self
+            .active_panel_index
+            .and_then(|index| self.panel_entries.get(index))
+            .map(|entry| entry.panel.panel_id());
+        self.panel_entries.sort_by_cached_key(|entry| {
+            (
+                order.rank(entry.panel.panel_key()),
+                entry.panel.activation_priority(cx),
+            )
+        });
+        self.active_panel_index = active_panel_id.and_then(|panel_id| {
+            self.panel_entries
+                .iter()
+                .position(|entry| entry.panel.panel_id() == panel_id)
+        });
+    }
+
+    fn panel_keys(&self) -> Vec<&'static str> {
+        self.panel_entries
+            .iter()
+            .map(|entry| entry.panel.panel_key())
+            .collect()
     }
 
     pub(crate) fn restore_serialized_state(
@@ -907,6 +1171,8 @@ impl Dock {
             }
 
             self.panel_entries.remove(panel_ix);
+            self.stacked_panel_ids
+                .retain(|id| *id != Entity::entity_id(panel));
             cx.notify();
 
             true
@@ -923,7 +1189,272 @@ impl Dock {
         if Some(panel_ix) != self.active_panel_index {
             self.restoration.discard_pending();
         }
-        self.activate_panel_internal(panel_ix, window, cx);
+        let Some(new_panel_id) = self
+            .panel_entries
+            .get(panel_ix)
+            .map(|entry| entry.panel.panel_id())
+        else {
+            return;
+        };
+        let was_stacked = self.stacked_panel_ids.contains(&new_panel_id);
+        self.stacked_panel_ids.retain(|id| *id != new_panel_id);
+
+        // While the dock is shown, keep the previous panel shown next to the new one.
+        let previous_panel_id = self
+            .active_panel_entry()
+            .map(|entry| entry.panel.panel_id())
+            .filter(|id| *id != new_panel_id && self.is_open && Self::stacking_enabled(cx));
+        if let Some(previous_panel_id) = previous_panel_id {
+            self.stacked_panel_ids.push(previous_panel_id);
+            self.active_panel_index = Some(panel_ix);
+            if let Some(entry) = self.active_panel_entry() {
+                entry.panel.set_active(true, window, cx);
+            }
+            self.save_stack(cx);
+            cx.notify();
+        } else {
+            self.activate_panel_internal(panel_ix, window, cx);
+            if was_stacked {
+                self.save_stack(cx);
+            }
+        }
+    }
+
+    fn stacking_enabled(cx: &App) -> bool {
+        WorkspaceSettings::get_global(cx).stack_dock_panels
+    }
+
+    /// The panels currently shown in the dock, in button order: the active panel
+    /// and, with `stack_dock_panels`, the panels stacked alongside it.
+    fn shown_entries(&self, cx: &App) -> Vec<&PanelEntry> {
+        if !self.is_open {
+            return Vec::new();
+        }
+        let active_panel_id = self
+            .active_panel_entry()
+            .map(|entry| entry.panel.panel_id());
+        let stacking = Self::stacking_enabled(cx);
+        self.panel_entries
+            .iter()
+            .filter(|entry| {
+                let panel_id = entry.panel.panel_id();
+                Some(panel_id) == active_panel_id
+                    || (stacking && self.stacked_panel_ids.contains(&panel_id))
+            })
+            .collect()
+    }
+
+    pub fn is_panel_shown(&self, panel_id: EntityId, cx: &App) -> bool {
+        self.shown_entries(cx)
+            .iter()
+            .any(|entry| entry.panel.panel_id() == panel_id)
+    }
+
+    /// Hides one shown panel, keeping the other stacked panels shown. Closes the
+    /// dock when it was the last one.
+    pub fn hide_panel(&mut self, panel_id: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stacked_panel_ids.contains(&panel_id) {
+            self.stacked_panel_ids.retain(|id| *id != panel_id);
+            if let Some(entry) = self
+                .panel_entries
+                .iter()
+                .find(|entry| entry.panel.panel_id() == panel_id)
+            {
+                entry.panel.set_active(false, window, cx);
+            }
+        } else if self
+            .active_panel_entry()
+            .is_some_and(|entry| entry.panel.panel_id() == panel_id)
+        {
+            let next_index = self
+                .panel_entries
+                .iter()
+                .position(|entry| self.stacked_panel_ids.contains(&entry.panel.panel_id()));
+            match next_index.and_then(|index| Some((index, self.panel_entries.get(index)?))) {
+                Some((index, entry)) => {
+                    let next_panel_id = entry.panel.panel_id();
+                    self.stacked_panel_ids.retain(|id| *id != next_panel_id);
+                    self.activate_panel_internal(index, window, cx);
+                }
+                None => self.set_open(false, window, cx),
+            }
+        } else {
+            return;
+        }
+        self.save_stack(cx);
+        cx.notify();
+    }
+
+    fn save_stack(&self, cx: &mut App) {
+        PanelStack::ensure_loaded(cx);
+        let dock_keys = self.panel_keys();
+        let stacked_keys: Vec<String> = self
+            .panel_entries
+            .iter()
+            .filter(|entry| self.stacked_panel_ids.contains(&entry.panel.panel_id()))
+            .map(|entry| entry.panel.panel_key().to_string())
+            .collect();
+        let stack = cx.global_mut::<PanelStack>();
+        stack
+            .stacked
+            .retain(|key| !dock_keys.contains(&key.as_str()));
+        stack.stacked.extend(stacked_keys);
+        PanelStack::save(cx);
+    }
+
+    fn resize_stack(
+        &mut self,
+        event: &DragMoveEvent<DraggedStackHandle>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = event.drag(cx).clone();
+        if handle.dock_id != cx.entity_id() {
+            return;
+        }
+        let keys: Vec<&'static str> = self
+            .shown_entries(cx)
+            .iter()
+            .map(|entry| entry.panel.panel_key())
+            .collect();
+        let (Some(first_key), Some(second_key)) =
+            (keys.get(handle.index), keys.get(handle.index + 1))
+        else {
+            return;
+        };
+        let (start, length, pointer) = match self.position.axis() {
+            Axis::Horizontal => (
+                event.bounds.origin.y,
+                event.bounds.size.height,
+                event.event.position.y,
+            ),
+            Axis::Vertical => (
+                event.bounds.origin.x,
+                event.bounds.size.width,
+                event.event.position.x,
+            ),
+        };
+        if length <= px(0.) {
+            return;
+        }
+
+        PanelStack::ensure_loaded(cx);
+        let stack = cx.global_mut::<PanelStack>();
+        let flexes: Vec<f32> = keys.iter().map(|key| stack.flex(key)).collect();
+        let total: f32 = flexes.iter().sum();
+        let before: f32 = flexes.iter().take(handle.index).sum();
+        let pair = stack.flex(first_key) + stack.flex(second_key);
+        let min_flex = (total * (MIN_STACKED_PANEL_SIZE / length)).min(pair / 2.);
+        let pointer_flex = (pointer - start) / length * total;
+        let first_flex = (pointer_flex - before).clamp(min_flex, pair - min_flex);
+        stack.flexes.insert(first_key.to_string(), first_flex);
+        stack
+            .flexes
+            .insert(second_key.to_string(), pair - first_flex);
+        cx.notify();
+    }
+
+    fn reset_stack_sizes(&mut self, cx: &mut Context<Self>) {
+        PanelStack::ensure_loaded(cx);
+        let keys = self.panel_keys();
+        let stack = cx.global_mut::<PanelStack>();
+        for key in keys {
+            stack.flexes.remove(key);
+        }
+        PanelStack::save(cx);
+        cx.notify();
+    }
+
+    fn render_panel_stack(&self, entries: &[&PanelEntry], cx: &mut Context<Self>) -> AnyElement {
+        PanelStack::ensure_loaded(cx);
+        let stack = cx.global::<PanelStack>();
+        let colors = cx.theme().colors();
+        let stacked_vertically = self.position.axis() == Axis::Horizontal;
+        let dock_id = cx.entity_id();
+        let mut children = Vec::with_capacity(entries.len() * 2);
+        for (index, entry) in entries.iter().enumerate() {
+            if index > 0 {
+                let handle = div()
+                    .id(("panel-stack-resize-handle", index))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(colors.panel_background)
+                    .hover(|style| style.bg(colors.border_focused))
+                    .map(|this| {
+                        if stacked_vertically {
+                            this.w_full()
+                                .h(STACK_RESIZE_HANDLE_SIZE)
+                                .flex_col()
+                                .cursor_row_resize()
+                                .child(div().w_full().h(px(1.)).bg(colors.border))
+                        } else {
+                            this.h_full()
+                                .w(STACK_RESIZE_HANDLE_SIZE)
+                                .flex_row()
+                                .cursor_col_resize()
+                                .child(div().h_full().w(px(1.)).bg(colors.border))
+                        }
+                    })
+                    .on_drag(
+                        DraggedStackHandle {
+                            dock_id,
+                            index: index - 1,
+                        },
+                        |handle, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.new(|_| handle.clone())
+                        },
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|dock, event: &MouseUpEvent, _, cx| {
+                            if event.click_count == 2 {
+                                dock.reset_stack_sizes(cx);
+                            }
+                        }),
+                    );
+                children.push(handle.into_any_element());
+            }
+            let panel_wrapper = div()
+                .id(SharedString::from(entry.panel.panel_key()))
+                .relative()
+                .overflow_hidden()
+                .flex_grow(stack.flex(entry.panel.panel_key()))
+                .flex_shrink(1.)
+                .flex_basis(relative(0.))
+                .map(|this| {
+                    if stacked_vertically {
+                        this.w_full()
+                    } else {
+                        this.h_full()
+                    }
+                })
+                .child(
+                    entry
+                        .panel
+                        .to_any()
+                        .cached(StyleRefinement::default().v_flex().size_full()),
+                );
+            children.push(panel_wrapper.into_any_element());
+        }
+
+        div()
+            .size_full()
+            .flex()
+            .map(|this| {
+                if stacked_vertically {
+                    this.flex_col()
+                } else {
+                    this.flex_row()
+                }
+            })
+            .on_drag_move(cx.listener(Self::resize_stack))
+            .on_drop(cx.listener(|_, _: &DraggedStackHandle, _, cx| PanelStack::save(cx)))
+            .children(children)
+            .into_any_element()
     }
 
     fn activate_panel_internal(
@@ -1262,6 +1793,10 @@ impl Dock {
 impl Render for Dock {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dispatch_context = Self::dispatch_context(cx);
+        let panel_stack = {
+            let shown_entries = self.shown_entries(cx);
+            (shown_entries.len() > 1).then(|| self.render_panel_stack(&shown_entries, cx))
+        };
         if let Some(entry) = self.visible_entry() {
             let position = self.position;
             let create_resize_handle = || {
@@ -1323,11 +1858,13 @@ impl Render for Dock {
                 }
             };
 
+            let dock = cx.entity();
             div()
                 .id("dock-panel")
                 .key_context(dispatch_context)
                 .track_focus(&self.focus_handle(cx))
                 .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
+                .relative()
                 .flex()
                 .bg(cx.theme().colors().panel_background)
                 .border_color(cx.theme().colors().border)
@@ -1343,22 +1880,38 @@ impl Render for Dock {
                     DockPosition::Right => this.border_l_1(),
                     DockPosition::Bottom => this.border_t_1(),
                 })
-                .child(
-                    div()
-                        .map(|this| match self.position().axis() {
-                            Axis::Horizontal => this.w_full().h_full(),
-                            Axis::Vertical => this.h_full().w_full(),
-                        })
-                        .child(
-                            entry
-                                .panel
-                                .to_any()
-                                .cached(StyleRefinement::default().v_flex().size_full()),
-                        ),
-                )
+                .child({
+                    if let Some(panel_stack) = panel_stack {
+                        panel_stack
+                    } else {
+                        div()
+                            .map(|this| match self.position().axis() {
+                                Axis::Horizontal => this.w_full().h_full(),
+                                Axis::Vertical => this.h_full().w_full(),
+                            })
+                            .child(
+                                entry
+                                    .panel
+                                    .to_any()
+                                    .cached(StyleRefinement::default().v_flex().size_full()),
+                            )
+                            .into_any_element()
+                    }
+                })
                 .when(self.resizable(cx), |this| {
                     this.child(create_resize_handle())
                 })
+                .child(
+                    div()
+                        .invisible()
+                        .absolute()
+                        .inset_0()
+                        .bg(cx.theme().colors().drop_target_background)
+                        .drag_over::<DraggedPanelButton>(|this, _, _, _| this.visible())
+                        .on_drop(move |dragged: &DraggedPanelButton, window, cx| {
+                            drop_panel_button(dragged, &dock, None, window, cx);
+                        }),
+                )
         } else {
             div()
                 .id("dock-panel")
@@ -1370,10 +1923,24 @@ impl Render for Dock {
 
 impl PanelButtons {
     pub fn new(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        Self::new_with_placement(dock, PanelButtonsPosition::StatusBar, cx)
+    }
+
+    /// Buttons laid out vertically, for the strips along the window edges.
+    pub fn new_for_sides(dock: Entity<Dock>, cx: &mut Context<Self>) -> Self {
+        Self::new_with_placement(dock, PanelButtonsPosition::Sides, cx)
+    }
+
+    fn new_with_placement(
+        dock: Entity<Dock>,
+        placement: PanelButtonsPosition,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&dock, |_, _, cx| cx.notify()).detach();
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            placement,
             _settings_subscription: settings_subscription,
         }
     }
@@ -1381,14 +1948,27 @@ impl PanelButtons {
 
 impl Render for PanelButtons {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if StatusBarSettings::get_global(cx).panel_buttons != self.placement {
+            return div().into_any_element();
+        }
+        let vertical = self.placement == PanelButtonsPosition::Sides;
+        let stacking = Dock::stacking_enabled(cx);
+
         let dock = self.dock.read(cx);
         let active_index = dock.active_panel_index;
         let is_open = dock.is_open;
         let dock_position = dock.position;
 
-        let (menu_anchor, menu_attach) = match dock.position {
-            DockPosition::Left => (Anchor::BottomLeft, Anchor::TopLeft),
-            DockPosition::Bottom | DockPosition::Right => (Anchor::BottomRight, Anchor::TopRight),
+        // In the side strips, left and bottom dock buttons live on the left edge and
+        // right dock buttons on the right edge, so menus must open towards the center.
+        let (menu_anchor, menu_attach) = match (vertical, dock.position) {
+            (false, DockPosition::Left) => (Anchor::BottomLeft, Anchor::TopLeft),
+            (false, DockPosition::Bottom | DockPosition::Right) => {
+                (Anchor::BottomRight, Anchor::TopRight)
+            }
+            (true, DockPosition::Left) => (Anchor::TopLeft, Anchor::TopRight),
+            (true, DockPosition::Bottom) => (Anchor::BottomLeft, Anchor::BottomRight),
+            (true, DockPosition::Right) => (Anchor::TopRight, Anchor::TopLeft),
         };
 
         let dock_entity = self.dock.clone();
@@ -1411,10 +1991,18 @@ impl Render for PanelButtons {
                 let supports_flexible = panel.supports_flexible_size(cx);
                 let currently_flexible = panel.has_flexible_size(window, cx);
                 let dock_for_menu = dock_entity.clone();
+                let dock_for_drop = dock_entity.clone();
+                let dock_for_click = dock_entity.clone();
+                let panel_for_drag = panel.clone();
                 let workspace_for_menu = workspace.clone();
 
-                let is_active_button = Some(i) == active_index && is_open;
-                let (action, tooltip) = if is_active_button {
+                let panel_id = entry.panel.panel_id();
+                let hides_on_click = stacking && dock.is_panel_shown(panel_id, cx);
+                let is_active_button = hides_on_click || (Some(i) == active_index && is_open);
+                let (action, tooltip) = if hides_on_click {
+                    let tooltip: SharedString = format!("Hide {icon_tooltip}").into();
+                    (entry.panel.toggle_action(window, cx), tooltip)
+                } else if is_active_button {
                     let action = dock.toggle_action();
 
                     let tooltip: SharedString =
@@ -1526,34 +2114,97 @@ impl Render for PanelButtons {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
-                                .icon_size(IconSize::Small)
+                                .icon_size(if vertical {
+                                    IconSize::Medium
+                                } else {
+                                    IconSize::Small
+                                })
+                                .when(vertical, |this| this.size(ButtonSize::Large))
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
                                 .aria_label(icon_tooltip)
                                 .on_click({
                                     let action = action.boxed_clone();
+                                    let dock = dock_for_click.clone();
                                     move |_, window, cx| {
+                                        if hides_on_click {
+                                            dock.update(cx, |dock, cx| {
+                                                dock.hide_panel(panel_id, window, cx)
+                                            });
+                                            return;
+                                        }
                                         window.focus(&focus_handle, cx);
                                         window.dispatch_action(action.boxed_clone(), cx)
                                     }
                                 })
                                 .when(!is_active, |this| {
                                     this.tooltip(move |_window, cx| {
-                                        Tooltip::for_action(tooltip.clone(), &*action, cx)
+                                        if hides_on_click {
+                                            Tooltip::simple(tooltip.clone(), cx)
+                                        } else {
+                                            Tooltip::for_action(tooltip.clone(), &*action, cx)
+                                        }
                                     })
                                 });
 
-                            div().relative().child(button).when_some(
-                                icon_label
-                                    .clone()
-                                    .filter(|_| !is_active_button)
-                                    .and_then(|label| label.parse::<usize>().ok()),
-                                |this, count| this.child(CountBadge::new(count)),
-                            )
+                            div()
+                                .id(name)
+                                .relative()
+                                .on_drag(
+                                    DraggedPanelButton {
+                                        panel: panel_for_drag.clone(),
+                                        icon,
+                                    },
+                                    |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+                                )
+                                .drag_over::<DraggedPanelButton>(|style, _, _, cx| {
+                                    style.bg(cx.theme().colors().drop_target_background)
+                                })
+                                .on_drop({
+                                    let dock = dock_for_drop.clone();
+                                    move |dragged: &DraggedPanelButton, window, cx| {
+                                        cx.stop_propagation();
+                                        drop_panel_button(dragged, &dock, Some(name), window, cx);
+                                    }
+                                })
+                                .child(button)
+                                .when_some(
+                                    icon_label
+                                        .clone()
+                                        .filter(|_| !is_active_button)
+                                        .and_then(|label| label.parse::<usize>().ok()),
+                                    |this, count| this.child(CountBadge::new(count)),
+                                )
                         }),
                 )
             })
             .collect();
+
+        let drop_area_id = SharedString::from(format!("panel-buttons-{dock_position:?}"));
+        let drop_on_area = {
+            let dock = dock_entity;
+            move |dragged: &DraggedPanelButton, window: &mut Window, cx: &mut App| {
+                drop_panel_button(dragged, &dock, None, window, cx);
+            }
+        };
+
+        if vertical {
+            // Keep a minimum size so an empty group can still receive a dropped button.
+            return v_flex()
+                .id(drop_area_id)
+                .when(dock_position != DockPosition::Bottom, |this| this.flex_1())
+                .w_full()
+                .min_h_6()
+                .min_w_6()
+                .rounded_sm()
+                .gap_1()
+                .drag_over::<DraggedPanelButton>(|style, _, _, cx| {
+                    style.bg(cx.theme().colors().drop_target_background)
+                })
+                .on_drop(drop_on_area)
+                .children(buttons)
+                .into_any_element();
+        }
 
         if dock_position == DockPosition::Right {
             buttons.reverse();
@@ -1562,7 +2213,15 @@ impl Render for PanelButtons {
         let has_buttons = !buttons.is_empty();
 
         h_flex()
+            .id(drop_area_id)
             .gap_1()
+            .min_w_6()
+            .min_h_6()
+            .rounded_sm()
+            .drag_over::<DraggedPanelButton>(|style, _, _, cx| {
+                style.bg(cx.theme().colors().drop_target_background)
+            })
+            .on_drop(drop_on_area)
             .when(
                 has_buttons
                     && (dock.position == DockPosition::Bottom
@@ -1573,6 +2232,7 @@ impl Render for PanelButtons {
             .when(has_buttons && dock.position == DockPosition::Left, |this| {
                 this.child(Divider::vertical().color(DividerColor::Border))
             })
+            .into_any_element()
     }
 }
 

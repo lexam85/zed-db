@@ -150,6 +150,12 @@ pub struct WorkspaceSettingsContent {
     ///
     /// Default: false
     pub close_panel_on_toggle: Option<bool>,
+    /// Whether opening a panel in a dock that already shows another panel shows
+    /// both, stacked and resizable, instead of replacing it. Clicking the button
+    /// of a shown panel then hides only that panel.
+    ///
+    /// Default: false
+    pub stack_dock_panels: Option<bool>,
     /// Window title template.
     ///
     /// Available variables are `${projectName}`, `${fileName}`,
@@ -591,6 +597,33 @@ pub struct StatusBarSettingsContent {
     ///
     /// Default: true
     pub pending_keystrokes_indicator: Option<bool>,
+    /// Where to show the buttons that toggle dock panels.
+    ///
+    /// Default: status_bar
+    pub panel_buttons: Option<PanelButtonsPosition>,
+}
+
+#[derive(
+    Copy,
+    Clone,
+    Debug,
+    Eq,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    MergeFrom,
+    strum::VariantNames,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelButtonsPosition {
+    /// Show panel buttons in the status bar.
+    #[default]
+    StatusBar,
+    /// Show panel buttons in vertical strips along the left and right edges of the window.
+    Sides,
 }
 
 #[derive(
