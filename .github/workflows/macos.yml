@@ -1,0 +1,129 @@
+# macOS (Apple Silicon) build of this Zed fork: the latest stable Zed release plus the
+# commits of the my-panels branch, published as a GitHub release that the editor updates from.
+name: macOS build
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC; skipped when nothing changed
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if this build was already released
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-build
+  cancel-in-progress: false
+
+env:
+  BRANCH: my-panels
+  KEEP_RELEASES: 4
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 340
+    steps:
+      - name: Check out my-panels
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Pick the release to build on
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          git remote add upstream https://github.com/zed-industries/zed.git
+          # --force: upstream moves some tags (nightly, collab-*).
+          git fetch --force --quiet --filter=blob:none upstream main --tags
+          tag=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+          [ -n "$tag" ] || { echo "::error::no stable Zed release tag found"; exit 1; }
+          branch_commit=$(git rev-parse HEAD)
+          name="zed-$tag-$(git rev-parse --short=10 HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$branch_commit" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if gh release view "$name" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 && [ "$FORCE" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "### $name is already released, nothing to build" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Put my-panels on top of ${{ steps.source.outputs.tag }}
+        if: steps.source.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.source.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          base=$(git merge-base "$COMMIT" upstream/main)
+          git config user.name "macOS build"
+          git config user.email "actions@users.noreply.github.com"
+          git switch --quiet -C build "$TAG"
+          if ! git cherry-pick "$base..$COMMIT"; then
+            echo "::error::my-panels conflicts with $TAG: $(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+            git diff --diff-filter=U | head -n 300
+            exit 1
+          fi
+
+      - name: Free disk space
+        if: steps.source.outputs.skip != 'true'
+        run: |
+          df -h /
+          sudo rm -rf ~/Library/Android /usr/local/share/dotnet ~/.dotnet /usr/local/share/powershell \
+            /usr/local/lib/node_modules/@aws-cdk /Library/Frameworks/Mono.framework || true
+          xcrun simctl delete all > /dev/null 2>&1 || true
+          df -h /
+
+      - name: Bundle Zed
+        if: steps.source.outputs.skip != 'true'
+        env:
+          CARGO_INCREMENTAL: 0
+          # No debug info: the runner has little memory and disk, and there's nowhere to upload symbols.
+          CARGO_PROFILE_RELEASE_DEBUG: 0
+          ZED_UPDATE_FEED: github:${{ github.repository }}
+          ZED_BUILD_NAME: ${{ steps.source.outputs.name }}
+        run: |
+          xcodebuild -version
+          ./script/bundle-mac aarch64-apple-darwin
+
+      - name: Package
+        if: steps.source.outputs.skip != 'true'
+        run: |
+          out=target/aarch64-apple-darwin/release
+          app=$(ls -d "$out"/dmg/*.app | head -n 1)
+          ditto -c -k --keepParent "$app" Zed-aarch64.zip
+          cp "$out/Zed-aarch64.dmg" Zed-aarch64.dmg
+          ls -lh Zed-aarch64.zip Zed-aarch64.dmg
+
+      - name: Publish the release
+        if: steps.source.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.source.outputs.name }}
+          TAG: ${{ steps.source.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          cat > notes.md <<NOTES
+          Zed $TAG with the my-panels branch at $COMMIT, for Macs with Apple Silicon.
+
+          Install: open \`Zed-aarch64.dmg\` and drag Zed to Applications. The app isn't notarized:
+          on the first launch right-click it and choose Open, or run
+          \`xattr -dr com.apple.quarantine "/Applications/Zed Dev.app"\`.
+          Later builds are offered by the editor itself.
+          NOTES
+          gh release delete "$NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag > /dev/null 2>&1 || true
+          gh release create "$NAME" Zed-aarch64.zip Zed-aarch64.dmg \
+            --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --title "$NAME" --notes-file notes.md --latest
+          # Keep the newest releases only.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[].tagName' | tail -n +$((KEEP_RELEASES + 1)) |
+            while read -r old; do
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
