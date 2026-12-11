@@ -1387,8 +1387,10 @@ impl ProjectPanel {
         let opens_downwards = entry_bounds.center().y <= window.viewport_size().center().y;
         // The menu's anchored corner sits on the diagonally opposite corner of the entry.
         match (ProjectPanelSettings::get_global(cx).dock, opens_downwards) {
-            (DockSide::Left, true) => (entry_bounds.bottom_left(), Anchor::TopLeft),
-            (DockSide::Left, false) => (entry_bounds.origin, Anchor::BottomLeft),
+            (DockSide::Left | DockSide::Bottom, true) => {
+                (entry_bounds.bottom_left(), Anchor::TopLeft)
+            }
+            (DockSide::Left | DockSide::Bottom, false) => (entry_bounds.origin, Anchor::BottomLeft),
             (DockSide::Right, true) => (entry_bounds.bottom_right(), Anchor::TopRight),
             (DockSide::Right, false) => (entry_bounds.top_right(), Anchor::BottomRight),
         }
@@ -8306,18 +8308,20 @@ impl Panel for ProjectPanel {
         match ProjectPanelSettings::get_global(cx).dock {
             DockSide::Left => DockPosition::Left,
             DockSide::Right => DockPosition::Right,
+            DockSide::Bottom => DockPosition::Bottom,
         }
     }
 
-    fn position_is_valid(&self, position: DockPosition) -> bool {
-        matches!(position, DockPosition::Left | DockPosition::Right)
+    fn position_is_valid(&self, _: DockPosition) -> bool {
+        true
     }
 
     fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
         settings::update_settings_file(self.fs.clone(), cx, move |settings, _| {
             let dock = match position {
-                DockPosition::Left | DockPosition::Bottom => DockSide::Left,
+                DockPosition::Left => DockSide::Left,
                 DockPosition::Right => DockSide::Right,
+                DockPosition::Bottom => DockSide::Bottom,
             };
             settings.project_panel.get_or_insert_default().dock = Some(dock);
         });

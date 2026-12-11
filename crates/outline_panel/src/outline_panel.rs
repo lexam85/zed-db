@@ -5619,18 +5619,20 @@ impl Panel for OutlinePanel {
         match OutlinePanelSettings::get_global(cx).dock {
             DockSide::Left => DockPosition::Left,
             DockSide::Right => DockPosition::Right,
+            DockSide::Bottom => DockPosition::Bottom,
         }
     }
 
-    fn position_is_valid(&self, position: DockPosition) -> bool {
-        matches!(position, DockPosition::Left | DockPosition::Right)
+    fn position_is_valid(&self, _: DockPosition) -> bool {
+        true
     }
 
     fn set_position(&mut self, position: DockPosition, _: &mut Window, cx: &mut Context<Self>) {
         settings::update_settings_file(self.fs.clone(), cx, move |settings, _| {
             let dock = match position {
-                DockPosition::Left | DockPosition::Bottom => DockSide::Left,
+                DockPosition::Left => DockSide::Left,
                 DockPosition::Right => DockSide::Right,
+                DockPosition::Bottom => DockSide::Bottom,
             };
             settings.outline_panel.get_or_insert_default().dock = Some(dock);
         });

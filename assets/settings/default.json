@@ -897,7 +897,7 @@
     "title_tooltip_delay": "default",
     // Default width of the project panel.
     "default_width": 240,
-    // Where to dock the project panel. Can be 'left' or 'right'.
+    // Where to dock the project panel. Can be 'left', 'right' or 'bottom'.
     "dock": "left",
     // Spacing between worktree entries in the project panel. Can be 'comfortable' or 'standard'.
     "entry_spacing": "comfortable",
@@ -1025,7 +1025,7 @@
     "button": true,
     // Default width of the outline panel.
     "default_width": 300,
-    // Where to dock the outline panel. Can be 'left' or 'right'.
+    // Where to dock the outline panel. Can be 'left', 'right' or 'bottom'.
     "dock": "left",
     // Whether to show file icons in the outline panel.
     "file_icons": true,
@@ -1089,7 +1089,7 @@
   "collaboration_panel": {
     // Whether to show the collaboration panel button in the status bar.
     "button": true,
-    // Where to dock the collaboration panel. Can be 'left' or 'right'.
+    // Where to dock the collaboration panel. Can be 'left', 'right' or 'bottom'.
     "dock": "right",
     // Default width of the collaboration panel.
     "default_width": 240,
@@ -1103,7 +1103,7 @@
     "date_style": "relative",
     // Whether to show the git panel button in the status bar.
     "button": true,
-    // Where to dock the git panel. Can be 'left' or 'right'.
+    // Where to dock the git panel. Can be 'left', 'right' or 'bottom'.
     "dock": "right",
     // Default width of the git panel.
     "default_width": 360,

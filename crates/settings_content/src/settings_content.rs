@@ -1306,6 +1306,7 @@ pub struct OutlinePanelSettingsContent {
 pub enum DockSide {
     Left,
     Right,
+    Bottom,
 }
 
 #[derive(

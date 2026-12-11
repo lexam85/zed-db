@@ -1025,6 +1025,14 @@ mod tests {
     use settings::{ToolPermissionMode, ToolPermissionsContent};
     use std::path::PathBuf;
 
+    /// This fork's default panel layout differs from Zed's; the layout tests
+    /// start from Zed's, the agent layout.
+    fn store_with_zed_layout(cx: &mut App) -> SettingsStore {
+        let mut store = SettingsStore::test(cx);
+        store.update_default_settings(cx, |settings| PanelLayout::AGENT.write_to(settings));
+        store
+    }
+
     #[gpui::test]
     fn test_terminal_output_limit_bytes_defaults(cx: &mut TestAppContext) {
         cx.update(|cx| {
@@ -2026,7 +2034,7 @@ mod tests {
 
     #[gpui::test]
     fn test_get_layout(cx: &mut gpui::App) {
-        let store = SettingsStore::test(cx);
+        let store = store_with_zed_layout(cx);
         cx.set_global(store);
         project::DisableAiSettings::register(cx);
         AgentSettings::register(cx);
@@ -2081,7 +2089,7 @@ mod tests {
 
     #[gpui::test]
     fn test_set_layout_round_trip(cx: &mut gpui::App) {
-        let store = SettingsStore::test(cx);
+        let store = store_with_zed_layout(cx);
         cx.set_global(store);
         project::DisableAiSettings::register(cx);
         AgentSettings::register(cx);
@@ -2158,7 +2166,7 @@ mod tests {
         .unwrap();
 
         cx.update(|cx| {
-            let store = SettingsStore::test(cx);
+            let store = store_with_zed_layout(cx);
             cx.set_global(store);
             project::DisableAiSettings::register(cx);
             AgentSettings::register(cx);
@@ -2228,7 +2236,7 @@ mod tests {
         .unwrap();
 
         cx.update(|cx| {
-            let store = SettingsStore::test(cx);
+            let store = store_with_zed_layout(cx);
             cx.set_global(store);
             project::DisableAiSettings::register(cx);
             AgentSettings::register(cx);
