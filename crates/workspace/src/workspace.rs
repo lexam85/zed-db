@@ -20384,7 +20384,14 @@ mod tests {
 
     pub fn init_test(cx: &mut TestAppContext) {
         cx.update(|cx| {
-            let settings_store = SettingsStore::test(cx);
+            let mut settings_store = SettingsStore::test(cx);
+            // This fork defaults to side panel buttons and stacked dock panels; the
+            // tests expect Zed's usual layout unless they opt in.
+            settings_store.update_user_settings(cx, |settings| {
+                settings.workspace.stack_dock_panels = Some(false);
+                settings.status_bar.get_or_insert_default().panel_buttons =
+                    Some(settings::PanelButtonsPosition::StatusBar);
+            });
             cx.set_global(settings_store);
             cx.set_global(db::AppDatabase::test_new());
             theme_settings::init(theme::LoadThemes::JustBase, cx);

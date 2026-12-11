@@ -212,7 +212,7 @@
   // Whether opening a panel in a dock that already shows another panel shows
   // both, stacked and resizable, instead of replacing it. Clicking the button
   // of a shown panel then hides only that panel.
-  "stack_dock_panels": false,
+  "stack_dock_panels": true,
   // Relative size of the drop target in the editor that will open dropped file as a split pane (0-0.5)
   // E.g. 0.25 == If you drop onto the top/bottom quarter of the pane a new vertical split will be used
   //              If you drop onto the left/right quarter of the pane a new horizontal split will be used
@@ -898,7 +898,7 @@
     // Default width of the project panel.
     "default_width": 240,
     // Where to dock the project panel. Can be 'left' or 'right'.
-    "dock": "right",
+    "dock": "left",
     // Spacing between worktree entries in the project panel. Can be 'comfortable' or 'standard'.
     "entry_spacing": "comfortable",
     // Whether to show file icons in the project panel.
@@ -1026,7 +1026,7 @@
     // Default width of the outline panel.
     "default_width": 300,
     // Where to dock the outline panel. Can be 'left' or 'right'.
-    "dock": "right",
+    "dock": "left",
     // Whether to show file icons in the outline panel.
     "file_icons": true,
     // What to show for directories in the outline panel.
@@ -1193,7 +1193,7 @@
     // Whether to show the agent panel button in the status bar.
     "button": true,
     // Where to dock the agent panel. Can be 'left', 'right' or 'bottom'.
-    "dock": "left",
+    "dock": "right",
     // Whether the agent panel should use flexible (proportional) sizing when docked
     // to the left or right. When enabled, `default_width` does not control the panel
     // width, and resetting the panel restores the default proportion.
@@ -2101,9 +2101,9 @@
     // Its binding preview popover is disabled when "which_key.enabled" is true.
     "pending_keystrokes_indicator": true,
     // Where to show the buttons that toggle dock panels. Possible values:
-    // 1. In the status bar: "status_bar" (default)
-    // 2. In vertical strips along the left and right window edges: "sides"
-    "panel_buttons": "status_bar",
+    // 1. In the status bar: "status_bar"
+    // 2. In vertical strips along the left and right window edges: "sides" (default)
+    "panel_buttons": "sides",
   },
   // Settings specific to the terminal
   "terminal": {

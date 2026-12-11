@@ -154,7 +154,7 @@ pub struct WorkspaceSettingsContent {
     /// both, stacked and resizable, instead of replacing it. Clicking the button
     /// of a shown panel then hides only that panel.
     ///
-    /// Default: false
+    /// Default: true
     pub stack_dock_panels: Option<bool>,
     /// Window title template.
     ///
@@ -599,7 +599,7 @@ pub struct StatusBarSettingsContent {
     pub pending_keystrokes_indicator: Option<bool>,
     /// Where to show the buttons that toggle dock panels.
     ///
-    /// Default: status_bar
+    /// Default: sides
     pub panel_buttons: Option<PanelButtonsPosition>,
 }
 
@@ -620,9 +620,9 @@ pub struct StatusBarSettingsContent {
 #[serde(rename_all = "snake_case")]
 pub enum PanelButtonsPosition {
     /// Show panel buttons in the status bar.
-    #[default]
     StatusBar,
     /// Show panel buttons in vertical strips along the left and right edges of the window.
+    #[default]
     Sides,
 }
 
