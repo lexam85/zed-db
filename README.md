@@ -18,8 +18,8 @@ its own commits, listed in [its history](../../commits/my-panels):
 ## Download
 
 This branch only holds the macOS build: `.github/workflows/macos.yml` builds Zed for Macs with
-Apple Silicon (macOS 12 or newer) every Monday when `my-panels` or the Zed release changed, and
-publishes it under [Releases](../../releases). Run it by hand from the Actions tab.
+Apple Silicon (macOS 12 or newer) and publishes it under [Releases](../../releases). It runs
+by hand from the Actions tab; the weekly schedule is paused for now.
 
 Download `Zed-aarch64.dmg` from the latest release and drag Zed to Applications. The app isn't
 notarized, so on the first launch right-click it and choose Open. After that the editor checks for

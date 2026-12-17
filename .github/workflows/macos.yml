@@ -3,8 +3,9 @@
 name: macOS build
 
 on:
-  schedule:
-    - cron: "0 3 * * 1" # Mondays 03:00 UTC; skipped when nothing changed
+  # Weekly schedule paused; run by hand from Actions. To resume, restore:
+  # schedule:
+  #   - cron: "0 3 * * 1" # Mondays 03:00 UTC; skipped when nothing changed
   workflow_dispatch:
     inputs:
       force:
