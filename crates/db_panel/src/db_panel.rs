@@ -295,12 +295,6 @@ fn run_query_from_editor(workspace: &mut Workspace, window: &mut Window, cx: &mu
     let Some(cursor) = editor_cursor(workspace, window, cx) else {
         return;
     };
-    log::debug!(
-        "db_panel: run query: query file {}, code SQL {:?}, path {:?}",
-        cursor.is_query_file,
-        cursor.code_sql,
-        cursor.abs_path
-    );
     if !cursor.is_query_file && cursor.selected.trim().is_empty() && cursor.code_sql.is_none() {
         return;
     }

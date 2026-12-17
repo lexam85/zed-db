@@ -128,9 +128,7 @@ impl QueryChecker {
             let offset = editor.selections.newest_anchor().head().text_anchor_in(&snapshot).to_offset(&snapshot);
             is_code && crate::completion::sql_at(&snapshot, offset, false).is_some()
         });
-        if self.in_sql.replace(inside) != inside {
-            log::debug!("db_panel: cursor in an SQL string of code: {inside}");
-        }
+        self.in_sql.set(inside);
     }
 
     fn schedule(&mut self, delay: Duration, cx: &mut gpui::Context<Self>) {
@@ -174,7 +172,6 @@ impl QueryChecker {
             return None;
         }
         let Some((name, _)) = target_for(buffer.read(cx), &path, is_query_file, cx) else {
-            log::debug!("db_panel: no connection for {}, not checking", path.display());
             self.clear(cx);
             return None;
         };
